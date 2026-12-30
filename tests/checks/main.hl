@@ -1,0 +1,31 @@
+import std { system file }
+
+Record { label: Text bytes: [U8] }
+Nested { items: [Record] active: Bool }
+Stored { date: Text bytes: [U8] }
+
+Settings { label: Text enabled: Bool }
+
+main {
+    xml = plist.encode(Settings { label: "a&b" enabled: true })?
+    settings = plist.decode<Settings>(xml)?
+    if settings.label != "a&b" or not settings.enabled {
+        exit(4)
+    }
+    set_env("TMPDIR", "/missing/format-temp")?
+    text = "Žemė"
+    for i = 0..15 {
+        text += text.clone()
+    }
+    value = Nested { items: [Record { label: text.clone() bytes: [0 128 255] }] active: true }
+    xml = plist.encode(value)?
+    copy = plist.decode<Nested>(xml)?
+    if copy.items[0].label != text or copy.items[0].bytes[1] != 128 or not copy.active {
+        exit(3)
+    }
+    stored = plist.decode<Stored>(`<plist version="1.0"><dict><key>date</key><date>2024-01-02T03:04:05Z</date><key>bytes</key><data>AP+A</data></dict></plist>`)?
+    if stored.date != "2024-01-02T03:04:05.000Z" or stored.bytes.count != 3 or stored.bytes[1] != 255 {
+        exit(8)
+    }
+    print("plist passed")
+}

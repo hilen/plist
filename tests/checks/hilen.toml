@@ -1,0 +1,5 @@
+[package]
+name = "plist_checks"
+
+[dependencies]
+plist = { path = "../.." }
