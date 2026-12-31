@@ -1,3 +1,4 @@
 .DEFAULT_GOAL := test
-NEEDS_FORMATS = yes
+include ../tooling/packages.mk
 include ../tooling/checks.mk
+test: crypto xml

@@ -1,2 +1,4 @@
 encode
 decode
+encode_json
+decode_json

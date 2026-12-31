@@ -3,4 +3,5 @@ name = "plist"
 version = "0.1.0"
 
 [dependencies]
-formats = { path = "../formats" }
+crypto = { path = "../crypto" }
+xml = { path = "../xml" }

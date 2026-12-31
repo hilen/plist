@@ -1,9 +1,165 @@
-import std.json
+import std { json text time }
 
-encode<T>(value: T) -> Result<Text> {
-    from_json<Text>(formats.invoke("plist.write", json(value))?)
+encode<T>(value: T) -> Result<Text> = encode_json(json(value))
+decode<T>(source: Text) -> Result<T> = from_json<T>(decode_json(source)?)
+
+encode_json(input: Text) -> Result<Text> {
+    body = xml_value(input.trim.clone(), 0)?
+    Ok("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\">{body}</plist>\n")
 }
 
-decode<T>(xml: Text) -> Result<T> {
-    from_json<T>(formats.invoke("plist.read", json(xml))?)
+xml_text(value: Text) -> Result<Text> {
+    for byte in value.bytes {
+        if byte < 32 and byte != 9 and byte != 10 and byte != 13 {
+            return Err("invalid control character in property list")
+        }
+    }
+    Ok(xml.escape(value))
+}
+
+xml_value(raw: Text, depth: I64) -> Result<Text> {
+    if depth > 128 or raw.is_empty or raw == "null" {
+        return Err("unsupported property list value")
+    }
+    if raw.starts_with("\{") {
+        fields = json_object_fields(raw)?
+        body = ""
+        for key in fields.keys.sorted {
+            body += "<key>{xml_text(key.clone())?}</key>"
+            body += xml_value(fields[key].clone(), depth + 1)?
+        }
+        return Ok("<dict>{body}</dict>")
+    }
+    if raw.starts_with("[") {
+        body = ""
+        for item in json_array_elements(raw)? {
+            body += xml_value(item.clone(), depth + 1)?
+        }
+        return Ok("<array>{body}</array>")
+    }
+    if raw.starts_with("\"") {
+        text = xml_text(from_json<Text>(raw)?)?
+        return Ok("<string>{text}</string>")
+    }
+    if raw == "true" or raw == "false" {
+        return Ok("<{raw}/>")
+    }
+    from_json<F64>(raw.clone())?
+    if raw.contains(".") or raw.lowercase.contains("e") {
+        return Ok("<real>{raw}</real>")
+    }
+    Ok("<integer>{raw}</integer>")
+}
+
+PlistReader {
+    events: [xml.Event]
+    at: I64 = 0
+}
+
+PlistReader {
+    next_tag -> Result<xml.Event> {
+        while at < events.count {
+            item = events[at].clone()
+            at++
+            if item.kind == "text" and item.value.trim.is_empty {
+                continue
+            }
+            if not item.namespace.is_empty or item.kind != "start" and item.kind != "end" {
+                return Err("expected a property list tag")
+            }
+            return Ok(item)
+        }
+        Err("unexpected end of property list")
+    }
+
+    content(tag: Text) -> Result<Text> {
+        result = ""
+        while at < events.count {
+            item = events[at].clone()
+            at++
+            if item.kind == "end" and item.name == tag {
+                return Ok(result)
+            }
+            if item.kind != "text" {
+                return Err("unexpected child in {tag}")
+            }
+            result += item.value
+        }
+        Err("missing closing tag for {tag}")
+    }
+
+    read_value(item: xml.Event, depth: I64) -> Result<Text> {
+        if depth > 128 or item.kind != "start" {
+            return Err("expected a property list value")
+        }
+        tag = item.name.clone()
+        if tag == "dict" or tag == "array" {
+            pieces: [Text] = []
+            seen = Set<Text>()
+            while true {
+                child = next_tag?
+                if child.kind == "end" {
+                    break
+                }
+                if tag == "dict" {
+                    if child.name != "key" {
+                        return Err("missing property list key")
+                    }
+                    key = content("key")?
+                    if not seen.insert(key.clone()) {
+                        return Err("duplicate property list key")
+                    }
+                    entry = next_tag?
+                    pieces.append(json(key) + ":" + read_value(entry, depth + 1)?)
+                } else {
+                    pieces.append(read_value(child, depth + 1)?)
+                }
+            }
+            if tag == "dict" {
+                return Ok("\{" + pieces.join(",") + "}")
+            }
+            return Ok("[" + pieces.join(",") + "]")
+        }
+        text = content(tag.clone())?
+        if tag == "string" {
+            return Ok(json(text))
+        }
+        value = text.trim.clone()
+        if tag == "data" {
+            return Ok(json(crypto.unbase64(value.words.join(""))?))
+        }
+        if tag == "date" {
+            date = parse_iso8601(value)?.utc.iso8601?
+            if not date.contains(".") {
+                date = date.replace("Z", ".000Z")
+            }
+            return Ok(json(date))
+        }
+        if (tag == "true" or tag == "false") and value.is_empty {
+            return Ok(tag)
+        }
+        if tag == "integer" {
+            return Ok(json(from_json<I128>(value)?))
+        }
+        if tag == "real" {
+            return Ok(json(from_json<F64>(value)?))
+        }
+        Err("unsupported property list tag {tag}")
+    }
+}
+
+decode_json(source: Text) -> Result<Text> {
+    input = source.replace(`<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">`, "")
+    reader = PlistReader { events: xml.parse(input)? }
+    root = reader.next_tag?
+    if root.name != "plist" or root.kind != "start" {
+        return Err("expected plist root")
+    }
+    item = reader.next_tag?
+    result = reader.read_value(item, 0)?
+    end = reader.next_tag?
+    if end.name != "plist" or end.kind != "end" {
+        return Err("expected a single property list value")
+    }
+    Ok(result)
 }
