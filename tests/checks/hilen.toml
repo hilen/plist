@@ -2,4 +2,4 @@
 name = "plist_checks"
 
 [dependencies]
-plist = { path = "../.." }
+plist = "0.1.3"
